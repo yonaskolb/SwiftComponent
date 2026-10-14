@@ -372,9 +372,11 @@ extension TestStep {
 
             let steps = steps()
             let model = context.model.connect(to: connection, state: state)
-            var childContext = TestContext<Child>(model: model, delay: context.delay, assertions: context.assertions, state: model.state)
+            var childContext = context.child(model)
             for step in steps {
-                let results = await step.runTest(context: &childContext)
+                childContext.stepErrors = []
+                var results = await step.runTest(context: &childContext)
+                results.stepErrors.append(contentsOf: childContext.stepErrors)
                 context.childStepResults.append(results)
             }
         }
@@ -473,9 +475,11 @@ extension TestStep {
 
             let steps = steps()
             let model = context.model.connect(to: connection, state: context.model.store.caseScopedState(state: keyPath, case: casePath, value: state))
-            var childContext = TestContext<Child>(model: model, delay: context.delay, assertions: context.assertions, state: model.state)
+            var childContext = context.child(model)
             for step in steps {
-                let results = await step.runTest(context: &childContext)
+                childContext.stepErrors = []
+                var results = await step.runTest(context: &childContext)
+                results.stepErrors.append(contentsOf: childContext.stepErrors)
                 context.childStepResults.append(results)
             }
         }
@@ -507,9 +511,11 @@ extension TestStep {
 
             let steps = steps()
             let model = context.model.connect(to: connection, state: .optionalKeyPath(keyPath, fallback: state))
-            var childContext = TestContext<Child>(model: model, delay: context.delay, assertions: context.assertions, state: model.state)
+            var childContext = context.child(model)
             for step in steps {
-                let results = await step.runTest(context: &childContext)
+                childContext.stepErrors = []
+                var results = await step.runTest(context: &childContext)
+                results.stepErrors.append(contentsOf: childContext.stepErrors)
                 context.childStepResults.append(results)
             }
         }

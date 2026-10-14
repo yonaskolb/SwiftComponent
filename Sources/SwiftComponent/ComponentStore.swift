@@ -484,22 +484,26 @@ extension ComponentStore {
         return task
     }
 
+    /// Returns the components whose unnamed tasks were still running when `timeout` passed, or the run was cancelled.
     /// Named tasks in `tasksByID` are long-lived by design and aren't waited on.
-    func waitForPendingTasks(timeout: TimeInterval) async -> Bool {
+    func waitForPendingTasks(timeout: TimeInterval) async -> [String] {
         let deadline = Date().addingTimeInterval(timeout)
         var yields = 0
         repeat {
+            if Task.isCancelled {
+                break
+            }
             if yields < 100 {
                 await Task.yield()
                 yields += 1
             } else {
                 try? await Task.sleep(nanoseconds: 1_000_000)
             }
-            if !graph.hasPendingTasks {
-                return true
+            if graph.componentsWithPendingTasks.isEmpty {
+                return []
             }
         } while Date() < deadline
-        return false
+        return graph.componentsWithPendingTasks
     }
     
     @MainActor

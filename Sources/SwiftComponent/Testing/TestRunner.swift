@@ -17,6 +17,12 @@ public struct TestContext<Model: ComponentModel> {
     var state: Model.State
 
     var delayNanoseconds: UInt64 { UInt64(1_000_000_000.0 * delay) }
+
+    func child<Child: ComponentModel>(_ model: ViewModel<Child>) -> TestContext<Child> {
+        var child = TestContext<Child>(model: model, delay: delay, assertions: assertions, state: model.state)
+        child.pendingTaskTimeout = pendingTaskTimeout
+        return child
+    }
 }
 
 extension Component {
@@ -115,8 +121,12 @@ extension TestStep {
         } operation: { @MainActor in
             await self.run(&context)
         }
-        if await !context.model.store.waitForPendingTasks(timeout: context.pendingTaskTimeout) {
-            context.stepErrors.append(TestError(error: "Tasks were still running \(context.pendingTaskTimeout)s after the step", source: source))
+        // Playback delay stretches every task(), so chained tasks need more room than the default cap.
+        let timeout = context.delay > 0 ? max(context.pendingTaskTimeout, context.delay * 10) : context.pendingTaskTimeout
+        let pending = await context.model.store.waitForPendingTasks(timeout: timeout)
+        var stepErrors: [TestError] = []
+        if !pending.isEmpty {
+            stepErrors.append(TestError(error: "Tasks in \(pending.joined(separator: ", ")) were still running \(timeout)s after the step", source: source))
         }
 
         var testCoverage = TestCoverage()
@@ -180,7 +190,7 @@ extension TestStep {
 
         context.runAssertions = runAssertions
 
-        return TestStepResult(
+        var result = TestStepResult(
             step: self,
             events: stepEvents,
             expectationErrors: expectationErrors,
@@ -189,6 +199,8 @@ extension TestStep {
             children: context.childStepResults,
             coverage: testCoverage
         )
+        result.stepErrors = stepErrors
+        return result
     }
 }
 

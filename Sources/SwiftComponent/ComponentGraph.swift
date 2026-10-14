@@ -58,15 +58,19 @@ class ComponentGraph {
     }
 
     @MainActor
-    var hasPendingTasks: Bool {
-        storesByModelType.values.contains { stores in
-            stores.contains { ($0.value as? PendingTaskTracking)?.hasPendingTasks == true }
-        }
+    var componentsWithPendingTasks: [String] {
+        storesByModelType.values
+            .flatMap { $0 }
+            .compactMap { $0.value as? PendingTaskTracking }
+            .filter(\.hasPendingTasks)
+            .map(\.componentName)
+            .sorted()
     }
 }
 
 @MainActor
 protocol PendingTaskTracking: AnyObject {
+    var componentName: String { get }
     var hasPendingTasks: Bool { get }
 }
 

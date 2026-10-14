@@ -133,9 +133,11 @@ extension TestStep {
             //TODO: get the model that the view is using so it can playback in the preview
             let viewModel = connection.convert(context.model)
             let steps = steps()
-            var childContext = TestContext<Child>(model: viewModel, delay: context.delay, assertions: context.assertions, state: viewModel.state)
+            var childContext = context.child(viewModel)
             for step in steps {
-                let results = await step.runTest(context: &childContext)
+                childContext.stepErrors = []
+                var results = await step.runTest(context: &childContext)
+                results.stepErrors.append(contentsOf: childContext.stepErrors)
                 context.childStepResults.append(results)
             }
         }
@@ -202,9 +204,11 @@ extension TestStep {
             guard let model = await createModel(&context) else { return }
             
             let steps = steps()
-            var childContext = TestContext<Child>(model: model, delay: context.delay, assertions: context.assertions, state: model.state)
+            var childContext = context.child(model)
             for step in steps {
-                let results = await step.runTest(context: &childContext)
+                childContext.stepErrors = []
+                var results = await step.runTest(context: &childContext)
+                results.stepErrors.append(contentsOf: childContext.stepErrors)
                 context.childStepResults.append(results)
             }
         }

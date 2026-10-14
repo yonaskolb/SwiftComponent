@@ -23,6 +23,9 @@ final class TestRunnerTests: XCTestCase {
                 Step.action(.finish)
                     .expectOutput(.finished)
             }
+            .expectTask("one")
+            .expectTask("two")
+            .expectTask("three")
             .expectState(\.handledChild, true)
         }
 
@@ -64,7 +67,34 @@ final class TestRunnerTests: XCTestCase {
         let model = ViewModel<ParentModel>(state: .init())
         let result = await ParentComponent.runTest(test, model: model, assertions: [], pendingTaskTimeout: 0.1)
         model.store.cancelTasks()
-        XCTAssertEqual(result.steps.last?.stepErrors.map(\.error), ["Tasks were still running 0.1s after the step"])
+        XCTAssertEqual(result.steps.last?.stepErrors.map(\.error), ["Tasks in Parent were still running 0.1s after the step"])
+    }
+
+    func testStuckTaskInNestedStepFailsTheStep() async {
+        let test = Test<ParentComponent>("Nested stuck") {
+            Step.connection(\.child) {
+                Step.action(.hang)
+            }
+        }
+
+        let model = ViewModel<ParentModel>(state: .init())
+        let result = await ParentComponent.runTest(test, model: model, assertions: [], pendingTaskTimeout: 0.1)
+        model.connectedModel(\.child).store.cancelTasks()
+        XCTAssertEqual(result.steps.last?.children.last?.stepErrors.map(\.error), ["Tasks in Child were still running 0.1s after the step"])
+    }
+
+    func testChainedTasksSettleUnderPlaybackDelay() async {
+        let test = Test<ParentComponent>("Playback delay") {
+            Step.connection(\.child) {
+                Step.action(.finish)
+                    .expectOutput(.finished)
+            }
+            .expectState(\.handledChild, true)
+        }
+
+        let model = ViewModel<ParentModel>(state: .init())
+        let result = await ParentComponent.runTest(test, model: model, assertions: [], delay: 0.4)
+        XCTAssertEqual(result.steps.flatMap(\.allErrors), [])
     }
 }
 
@@ -112,6 +142,9 @@ private struct ParentModel {
     func handle(input: Input) async {
         switch input {
         case .child(.finished):
+            await task("one") {}
+            await task("two") {}
+            await task("three") {}
             state.handledChild = true
         }
     }
@@ -132,6 +165,7 @@ private struct ChildModel {
 
     enum Action {
         case finish
+        case hang
     }
 
     enum Output {
@@ -142,6 +176,12 @@ private struct ChildModel {
         switch action {
         case .finish:
             output(.finished)
+        case .hang:
+            store.addTask {
+                while !_Concurrency.Task.isCancelled {
+                    await _Concurrency.Task.yield()
+                }
+            }
         }
     }
 }
