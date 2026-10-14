@@ -83,6 +83,20 @@ final class TestRunnerTests: XCTestCase {
         XCTAssertEqual(result.steps.last?.children.last?.stepErrors.map(\.error), ["Tasks in Child were still running 0.1s after the step"])
     }
 
+    func testCancelledRunReportsNoPendingTasks() async {
+        let test = Test<ParentComponent>("Cancelled") {
+            Step.action(.hang)
+        }
+
+        let model = ViewModel<ParentModel>(state: .init())
+        let run = Task { await ParentComponent.runTest(test, model: model, assertions: [], pendingTaskTimeout: 5) }
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        run.cancel()
+        let result = await run.value
+        model.store.cancelTasks()
+        XCTAssertEqual(result.steps.last?.stepErrors.map(\.error), [])
+    }
+
     func testChainedTasksSettleUnderPlaybackDelay() async {
         let test = Test<ParentComponent>("Playback delay") {
             Step.connection(\.child) {

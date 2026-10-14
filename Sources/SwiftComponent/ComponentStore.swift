@@ -484,14 +484,15 @@ extension ComponentStore {
         return task
     }
 
-    /// Returns the components whose unnamed tasks were still running when `timeout` passed, or the run was cancelled.
+    /// Returns the components whose unnamed tasks were still running when `timeout` passed.
+    /// A cancelled run returns nothing, since it isn't a pending-task failure.
     /// Named tasks in `tasksByID` are long-lived by design and aren't waited on.
     func waitForPendingTasks(timeout: TimeInterval) async -> [String] {
         let deadline = Date().addingTimeInterval(timeout)
         var yields = 0
         repeat {
             if Task.isCancelled {
-                break
+                return []
             }
             if yields < 100 {
                 await Task.yield()
