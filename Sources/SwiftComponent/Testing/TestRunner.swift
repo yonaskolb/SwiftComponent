@@ -9,6 +9,7 @@ public struct TestContext<Model: ComponentModel> {
     public var runAssertions: Bool = true
     public var runExpectations: Bool = true
     public var collectTestCoverage: Bool = true
+    public var pendingTaskTimeout: TimeInterval = 1
     public var childStepResults: [TestStepResult] = []
     public var stepErrors: [TestError] = []
     public var testCoverage: TestCoverage = .init()
@@ -29,6 +30,7 @@ extension Component {
         delay: TimeInterval = 0,
         onlyCollectSnapshots: Bool = false,
         sendEvents: Bool = false,
+        pendingTaskTimeout: TimeInterval = 1,
         stepComplete: ((TestStepResult) -> Void)? = nil
     ) async -> TestResult<Model> {
         await TestRunTask.$running.withValue(true) {
@@ -60,6 +62,7 @@ extension Component {
             
             var stepResults: [TestStepResult] = []
             var context = TestContext<Model>(model: model, delay: delay, assertions: assertions, state: model.state)
+            context.pendingTaskTimeout = pendingTaskTimeout
             if onlyCollectSnapshots {
                 context.runExpectations = false
                 context.collectTestCoverage = false
@@ -111,6 +114,9 @@ extension TestStep {
             dependencyValues = context.model.store.dependencies.dependencyValues
         } operation: { @MainActor in
             await self.run(&context)
+        }
+        if await !context.model.store.waitForPendingTasks(timeout: context.pendingTaskTimeout) {
+            context.stepErrors.append(TestError(error: "Tasks were still running \(context.pendingTaskTimeout)s after the step", source: source))
         }
 
         var testCoverage = TestCoverage()

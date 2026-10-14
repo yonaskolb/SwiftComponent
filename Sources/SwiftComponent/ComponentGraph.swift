@@ -56,6 +56,18 @@ class ComponentGraph {
     func clearRoutes() {
         routes.removeAll()
     }
+
+    @MainActor
+    var hasPendingTasks: Bool {
+        storesByModelType.values.contains { stores in
+            stores.contains { ($0.value as? PendingTaskTracking)?.hasPendingTasks == true }
+        }
+    }
+}
+
+@MainActor
+protocol PendingTaskTracking: AnyObject {
+    var hasPendingTasks: Bool { get }
 }
 
 final class WeakRef {

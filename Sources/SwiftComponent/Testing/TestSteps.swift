@@ -21,7 +21,7 @@ extension TestStep {
 
     public static func disappear(file: StaticString = #filePath, line: UInt = #line) -> Self {
         .init(title: "Disappear", file: file, line: line) { context in
-            context.model.disappear(file: file, line: line)
+            await context.model.disappearAsync(file: file, line: line)
         }
     }
 

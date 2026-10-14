@@ -5,7 +5,7 @@ import os
 import Dependencies
 
 @MainActor
-class ComponentStore<Model: ComponentModel> {
+class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     
     enum StateStorage {
         case root(Model.State)
@@ -39,6 +39,7 @@ class ComponentStore<Model: ComponentModel> {
     private(set) var tasksByID: [String: CancellableTask] = [:]
     var cancelledTasks: Set<String> = []
     private var tasks: [UUID: CancellableTask] = [:]
+    var hasPendingTasks: Bool { !tasks.isEmpty }
     private var appearanceTask: CancellableTask?
     let stateChanged = PassthroughSubject<Model.State, Never>()
     let routeChanged = PassthroughSubject<Model.Route?, Never>()
@@ -229,11 +230,10 @@ class ComponentStore<Model: ComponentModel> {
     @discardableResult
     func onEvent(includeGrandchildren: Bool, _ handle: @MainActor @escaping (Event) -> Void) -> Self {
         self.events
-            .sink { [id] event in
-                Task { @MainActor in
-                    if includeGrandchildren || event.storeID == id {
-                        handle(event)
-                    }
+            .sink { [weak self, id] event in
+                guard includeGrandchildren || event.storeID == id else { return }
+                self?.addTask { @MainActor in
+                    handle(event)
                 }
             }
             .store(in: &cancellables)
@@ -482,6 +482,24 @@ extension ComponentStore {
         }
         tasks[taskID] = task
         return task
+    }
+
+    /// Named tasks in `tasksByID` are long-lived by design and aren't waited on.
+    func waitForPendingTasks(timeout: TimeInterval) async -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var yields = 0
+        repeat {
+            if yields < 100 {
+                await Task.yield()
+                yields += 1
+            } else {
+                try? await Task.sleep(nanoseconds: 1_000_000)
+            }
+            if !graph.hasPendingTasks {
+                return true
+            }
+        } while Date() < deadline
+        return false
     }
     
     @MainActor
