@@ -68,13 +68,25 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
             if let old = stateStorage.state as? any ObservableState,
                let new = newValue as? any ObservableState,
                old._$id == new._$id {
-                stateStorage.state = newValue
+                writeStorage(newValue)
             } else {
                 self._$observationRegistrar.withMutation(of: self, keyPath: \.state) {
-                    stateStorage.state = newValue
+                    writeStorage(newValue)
                 }
             }
             stateChanged.send(newValue)
+        }
+    }
+
+    /// Writes without holding access to `stateStorage` while a binding passes the value up to
+    /// a parent. Observers notified during that write (SwiftUI can re-render synchronously) may
+    /// read this store's state, which would otherwise be a fatal exclusivity conflict.
+    private func writeStorage(_ newValue: Model.State) {
+        switch stateStorage {
+        case .root:
+            stateStorage = .root(newValue)
+        case .binding(let binding):
+            binding.state = newValue
         }
     }
     
@@ -561,7 +573,12 @@ extension ComponentStore {
     private func keyPathBinding<Value>(_ keyPath: WritableKeyPath<Model.State, Value>) -> StateBinding<Value> {
         StateBinding(
             get: { self.stateStorage.state[keyPath: keyPath] },
-            set: { self.stateStorage.state[keyPath: keyPath] = $0 }
+            // Edits a copy, so the observers notified by the nested setter can read this store.
+            set: {
+                var state = self.stateStorage.state
+                state[keyPath: keyPath] = $0
+                self.writeStorage(state)
+            }
         )
     }
     
@@ -577,7 +594,12 @@ extension ComponentStore {
     func optionalCaseBinding<ChildState, Enum: CasePathable>(state stateKeyPath: WritableKeyPath<Model.State, Enum?>, `case`: CaseKeyPath<Enum, ChildState>, value: ChildState) -> StateBinding<ChildState> {
         StateBinding(
             get: { self.stateStorage.state[keyPath: stateKeyPath]?[case: `case`] ?? value },
-            set: { self.stateStorage.state[keyPath: stateKeyPath]?[case: `case`] = $0 }
+            // Edits a copy, so the observers notified by the nested setter can read this store.
+            set: {
+                var state = self.stateStorage.state
+                state[keyPath: stateKeyPath]?[case: `case`] = $0
+                self.writeStorage(state)
+            }
         )
     }
     
