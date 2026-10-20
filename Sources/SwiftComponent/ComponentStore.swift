@@ -12,19 +12,9 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
         case binding(StateBinding<Model.State>)
         
         var state: Model.State {
-            get {
-                switch self {
-                case .root(let state): return state
-                case .binding(let binding): return binding.state
-                }
-            }
-            set {
-                switch self {
-                case .root:
-                    self = .root(newValue)
-                case .binding(let binding):
-                    binding.state = newValue
-                }
+            switch self {
+            case .root(let state): return state
+            case .binding(let binding): return binding.state
             }
         }
     }
@@ -80,7 +70,8 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
 
     /// Writes without holding access to `stateStorage` while a binding passes the value up to
     /// a parent. Observers notified during that write (SwiftUI can re-render synchronously) may
-    /// read this store's state, which would otherwise be a fatal exclusivity conflict.
+    /// read this store's state, which would otherwise be a fatal exclusivity conflict. They see the
+    /// old value, and a write they make is overwritten by the copy that lands here.
     private func writeStorage(_ newValue: Model.State) {
         switch stateStorage {
         case .root:
