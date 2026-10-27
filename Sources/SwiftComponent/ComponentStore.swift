@@ -18,7 +18,16 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
             }
         }
     }
+    private struct PresentedChild {
+        weak var store: (any PresentedStore)?
+        let isPresent: (Model.State) -> Bool
+    }
     var children: [ConnectionID: WeakRef] = [:]
+    private var presentedChildren: [UUID: PresentedChild] = [:]
+    /// Set on a presented child: whether its parent still holds its state.
+    fileprivate var isPresentInParent: (() -> Bool)?
+    fileprivate var hasBeenPresented = false
+    fileprivate var onDetach: (() -> Void)?
     private var stateStorage: StateStorage
     var path: ComponentPath
     let graph: ComponentGraph
@@ -73,12 +82,62 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     /// read this store's state, which would otherwise be a fatal exclusivity conflict. They see the
     /// old value, and a write they make is overwritten by the copy that lands here.
     private func writeStorage(_ newValue: Model.State) {
+        detachChildren(dismissedBy: newValue)
         switch stateStorage {
         case .root:
             stateStorage = .root(newValue)
         case .binding(let binding):
+            guard let isPresentInParent else {
+                binding.state = newValue
+                return
+            }
+            // An ancestor dismissed this child without going through its parent.
+            if hasBeenPresented, !isPresentInParent() {
+                detach(keeping: newValue)
+                return
+            }
             binding.state = newValue
+            if !hasBeenPresented, isPresentInParent() {
+                hasBeenPresented = true
+            }
         }
+    }
+    
+    /// A dismissed child's work can outlive its view. Detaching it keeps its later writes out of
+    /// this state, and out of the next presentation, which gets a new store.
+    private func detachChildren(dismissedBy newValue: Model.State) {
+        guard !presentedChildren.isEmpty else { return }
+        let oldValue = stateStorage.state
+        for (id, child) in presentedChildren {
+            guard let store = child.store else {
+                presentedChildren[id] = nil
+                continue
+            }
+            let isPresent = child.isPresent(newValue)
+            // Already gone before this write means an ancestor dismissed it.
+            let isDismissed = child.isPresent(oldValue) ? !isPresent : store.hasBeenPresented
+            if isDismissed {
+                store.detach()
+            } else if isPresent {
+                store.hasBeenPresented = true
+            }
+        }
+    }
+
+    private func forgetPresentedChild(_ id: UUID) {
+        guard let store = presentedChildren.removeValue(forKey: id)?.store else { return }
+        children = children.filter { $0.value.value !== store }
+    }
+
+    func detach() {
+        detach(keeping: stateStorage.state)
+    }
+
+    private func detach(keeping state: Model.State) {
+        stateStorage = .root(state)
+        isPresentInParent = nil
+        onDetach?()
+        onDetach = nil
     }
     
     let id = UUID()
@@ -541,6 +600,7 @@ public enum ScopedState<Parent, Child> {
     case stateBinding(StateBinding<Child>, id: AnyHashable?)
     case keyPath(WritableKeyPath<Parent, Child>)
     case optionalKeyPath(WritableKeyPath<Parent, Child?>, fallback: Child)
+    case optionalCase(StateBinding<Child>, id: AnyHashable, isPresent: (Parent) -> Bool)
     
     var id: AnyHashable? {
         switch self {
@@ -554,9 +614,31 @@ public enum ScopedState<Parent, Child> {
             keyPath
         case .optionalKeyPath(let keyPath, _):
             keyPath
+        case .optionalCase(_, let id, _):
+            id
+        }
+    }
+
+    /// Whether the parent still holds the child's state. Nil for children that can't be dismissed.
+    var isPresent: ((Parent) -> Bool)? {
+        switch self {
+        case .optionalKeyPath(let keyPath, _):
+            { $0[keyPath: keyPath] != nil }
+        case .optionalCase(_, _, let isPresent):
+            isPresent
+        case .value, .binding, .stateBinding, .keyPath:
+            nil
         }
     }
 }
+
+@MainActor
+fileprivate protocol PresentedStore: AnyObject {
+    var hasBeenPresented: Bool { get set }
+    func detach()
+}
+
+extension ComponentStore: PresentedStore {}
 
 // MARK: Scoping
 extension ComponentStore {
@@ -598,7 +680,11 @@ extension ComponentStore {
         var hasher = Hasher()
         hasher.combine(statePath)
         hasher.combine(casePath)
-        return .stateBinding(optionalCaseBinding(state: statePath, case: casePath, value: value), id: hasher.finalize())
+        return .optionalCase(
+            optionalCaseBinding(state: statePath, case: casePath, value: value),
+            id: hasher.finalize(),
+            isPresent: { $0[keyPath: statePath]?[case: casePath] != nil }
+        )
     }
     
     func syncEvents<Child: ComponentModel>(_ store: ComponentStore<Child>) -> ComponentStore<Child> {
@@ -625,10 +711,19 @@ extension ComponentStore {
             stateStorage = .binding(keyPathBinding(keyPath))
         case .optionalKeyPath(let keyPath, let fallback):
             stateStorage = .binding(optionalBinding(state: keyPath, value: fallback))
-        case .stateBinding(let binding, _):
+        case .stateBinding(let binding, _), .optionalCase(let binding, _, _):
             stateStorage = .binding(binding)
         }
         let store = ComponentStore<Child>(state: stateStorage, path: self.path, graph: graph, environment: environment, route: route)
+        if let isPresent = state.isPresent {
+            let id = store.id
+            store.hasBeenPresented = isPresent(self.stateStorage.state)
+            store.isPresentInParent = { [weak self] in
+                self.map { isPresent($0.stateStorage.state) } ?? false
+            }
+            store.onDetach = { [weak self] in self?.forgetPresentedChild(id) }
+            presentedChildren[id] = PresentedChild(store: store, isPresent: isPresent)
+        }
         store.dependencies.apply(self.dependencies)
         if route == nil {
             if let existingRoute = graph.getRoute(store: store) {
