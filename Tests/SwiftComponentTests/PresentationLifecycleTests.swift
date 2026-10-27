@@ -57,6 +57,48 @@ final class PresentationLifecycleTests: XCTestCase {
         XCTAssertEqual(parent.state.destination?[case: \.child]?.messages, ["nudge"])
     }
 
+    func test_reopenedChild_isTheOnlyChildModel() async {
+        let parent = ViewModel<Parent>(state: .init())
+
+        parent.state.destination = .child(.init())
+        let first = Sheet(parent.presentations.destination)
+        await gate.arrivals(1)
+        first.dismiss()
+        parent.state.destination = .child(.init())
+        let second = Sheet(parent.presentations.destination)
+        await gate.arrivals(2)
+        var children: [ComponentStore<Child>] = []
+        await parent.store.model.childModel(Child.self) { children.append($0.store) }
+        gate.open()
+        await first.appear.value
+        await second.appear.value
+
+        XCTAssertEqual(children.map(\.id), [second.model.store.id])
+    }
+
+    func test_reopenedChild_keepsOnlyItsOwnRoute() async {
+        let parent = ViewModel<Parent>(state: .init())
+
+        parent.state.destination = .child(.init())
+        let first = Sheet(parent.presentations.destination)
+        first.model.store.route = .info
+        await gate.arrivals(1)
+        first.dismiss()
+        parent.state.destination = .child(.init())
+        let second = Sheet(parent.presentations.destination)
+        let restoredRoute = second.model.store.route
+        second.model.store.route = .info
+        // What the first sheet's view model does when it goes away.
+        parent.store.graph.remove(first.model)
+        await gate.arrivals(2)
+        gate.open()
+        await first.appear.value
+        await second.appear.value
+
+        XCTAssertNil(restoredRoute)
+        XCTAssertEqual(parent.store.graph.getRoute(store: second.model.store), .info)
+    }
+
     func test_dismissedChild_stillSendsOutput() async {
         let parent = ViewModel<Parent>(state: .init())
 
@@ -207,6 +249,14 @@ private struct Child {
 
     enum Output {
         case presentNext
+    }
+
+    enum Route {
+        case info
+    }
+
+    func connect(route: Route) -> RouteConnection {
+        RouteConnection()
     }
 
     func appear() async {

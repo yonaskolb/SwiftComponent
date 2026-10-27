@@ -24,9 +24,16 @@ class ComponentGraph {
     }
     
     func remove<Model: ComponentModel>(_ store: ComponentStore<Model>) {
+        // A detached store released its path when it detached. It may belong to a replacement now.
+        if !store.isDetached {
+            releasePath(of: store)
+        }
+        storesByModelType[Model.name]?.removeAll { ($0.value as? ComponentStore<Model>)?.id == store.id }
+    }
+
+    func releasePath<Model: ComponentModel>(of store: ComponentStore<Model>) {
         viewModelsByPath[store.path] = nil
         routes[store.path] = nil
-        storesByModelType[Model.name]?.removeAll { ($0.value as? ComponentStore<Model>)?.id == store.id }
     }
 
     func getScopedModel<Model: ComponentModel, Child: ComponentModel>(model: ViewModel<Model>, child: Child.Type) -> ViewModel<Child>? {
@@ -37,8 +44,11 @@ class ComponentGraph {
         viewModelsByPath[path]?.value as? ViewModel<Model>
     }
     
+    /// Detached stores stay registered so tests still wait for their tasks, but aren't returned here.
     func getStores<Model: ComponentModel>(for model: Model.Type) -> [ComponentStore<Model>] {
-        storesByModelType[Model.name]?.compactMap { $0.value as? ComponentStore<Model> } ?? []
+        storesByModelType[Model.name]?
+            .compactMap { $0.value as? ComponentStore<Model> }
+            .filter { !$0.isDetached } ?? []
     }
 
     func addRoute<Model: ComponentModel>(store: ComponentStore<Model>, route: Model.Route) {

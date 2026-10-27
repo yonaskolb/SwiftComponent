@@ -28,6 +28,8 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     fileprivate var isPresentInParent: (() -> Bool)?
     fileprivate var hasBeenPresented = false
     fileprivate var onDetach: (() -> Void)?
+    /// A detached store is left out of graph lookups, and its path goes to the next presentation.
+    private(set) var isDetached = false
     private var stateStorage: StateStorage
     var path: ComponentPath
     let graph: ComponentGraph
@@ -136,6 +138,8 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     private func detach(keeping state: Model.State) {
         stateStorage = .root(state)
         isPresentInParent = nil
+        isDetached = true
+        graph.releasePath(of: self)
         onDetach?()
         onDetach = nil
     }
@@ -144,6 +148,7 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     var route: Model.Route? {
         didSet {
             routeChanged.send(route)
+            guard !isDetached else { return }
             if let route = route {
                 graph.addRoute(store: self, route: route)
             } else {
