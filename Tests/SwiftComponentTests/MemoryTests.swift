@@ -30,8 +30,6 @@ final class MemoryTests: XCTestCase {
         await child.disappearAsync()
         await viewModel.disappearAsync()
 
-        try? await Task.sleep(for: .seconds(0.2))
-
         checkForMemoryLeak(viewModel)
         checkForMemoryLeak(viewModel.store)
         checkForMemoryLeak(viewModel.store.graph)
@@ -142,7 +140,13 @@ final class MemoryTests: XCTestCase {
 
 extension XCTestCase {
     func checkForMemoryLeak(_ instance: AnyObject, file: StaticString = #filePath, line: UInt = #line) {
-        addTeardownBlock { [weak instance] in
+        // Work the test didn't await keeps the instance alive until it finishes. An ImmediateClock
+        // sleep yields at background priority, which can take seconds on a busy machine.
+        let deadline = Date().addingTimeInterval(120)
+        addTeardownBlock { @MainActor [weak instance] in
+            while instance != nil, Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
             if instance != nil {
                 XCTFail("Instance should have been deallocated", file: file, line: line)
             }
