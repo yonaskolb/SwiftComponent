@@ -230,33 +230,31 @@ extension ComponentModel {
             .eraseToAnyPublisher()
     }
     
-    /// Calls a closure with any models that are currently children of this model, of a certain type. Not this closure could be called multiple times, if there are multiple models of this type
+    /// Calls a closure with any models that are currently children of this model, of a certain type. Not this closure could be called multiple times, if there are multiple models of this type.
+    /// Finds nothing once this model has been dismissed.
     public func childModel<Model: ComponentModel>(_ modelType: Model.Type, _ model: (Model) async -> Void) async {
-        let graphStores = store.graph.getStores(for: Model.self)
-        for graphStore in graphStores {
-            if graphStore.path.contains(store.path), store.id != graphStore.id {
-                await model(graphStore.model)
-            }
-        }
+        await lookUp(model, matching: { $0.path.contains(store.path) })
     }
-    
-    /// Calls a closure with any models that are parents of this model, of a certain type. Not this closure could be called multiple times, if there are multiple models of this type
+
+    /// Calls a closure with any models that are parents of this model, of a certain type. Not this closure could be called multiple times, if there are multiple models of this type.
+    /// Finds nothing once this model has been dismissed.
     public func parentModel<Model: ComponentModel>(_ modelType: Model.Type, _ model: (Model) async -> Void) async {
-        let graphStores = store.graph.getStores(for: Model.self)
-        for graphStore in graphStores {
-            if store.path.contains(graphStore.path), store.id != graphStore.id {
-                await model(graphStore.model)
-            }
-        }
+        await lookUp(model, matching: { store.path.contains($0.path) })
     }
-    
-    /// Calls a closure with any other models of a certain type. Not this closure could be called multiple times, if there are multiple models of this type
+
+    /// Calls a closure with any other models of a certain type. Not this closure could be called multiple times, if there are multiple models of this type.
+    /// Finds nothing once this model has been dismissed.
     public func otherModel<Model: ComponentModel>(_ modelType: Model.Type, _ model: (Model) async -> Void) async {
-        let graphStores = store.graph.getStores(for: Model.self)
-        for graphStore in graphStores {
-            if store.id != graphStore.id {
-                await model(graphStore.model)
-            }
+        await lookUp(model, matching: { _ in true })
+    }
+
+    private func lookUp<Model: ComponentModel>(_ model: (Model) async -> Void, matching matches: (ComponentStore<Model>) -> Bool) async {
+        for graphStore in store.graph.getStores(for: Model.self) where graphStore.id != store.id && matches(graphStore) {
+            // Either side can be dismissed while an earlier closure runs. A dismissed model shares
+            // its path with whatever replaced it, so its lookups would land on the replacement.
+            guard !store.isDetached else { return }
+            guard !graphStore.isDetached else { continue }
+            await model(graphStore.model)
         }
     }
 }

@@ -16,18 +16,15 @@ extension ComponentModel {
     // MARK: different environment
 
     public func connect<Child>(_ route: ComponentRoute<Child>, environment: Child.Environment, output toInput: @escaping (Child.Output) -> Input) -> RouteConnection {
-        route.setStore(store.scope(state: .value(route.state), environment: environment, route: route.route, output: .input(toInput)))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), environment: environment, route: route.route, output: .input(toInput)), to: route)
     }
 
     public func connect<Child>(_ route: ComponentRoute<Child>, environment: Child.Environment, output toOutput: @escaping (Child.Output) -> Output) -> RouteConnection {
-        route.setStore(store.scope(state: .value(route.state), environment: environment, route: route.route, output: .output(toOutput)))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), environment: environment, route: route.route, output: .output(toOutput)), to: route)
     }
 
     public func connect<Child>(_ route: ComponentRoute<Child>, environment: Child.Environment) -> RouteConnection where Child.Output == Never {
-        route.setStore(store.scope(state: .value(route.state), environment: environment, route: route.route))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), environment: environment, route: route.route), to: route)
     }
 
     public func connect<Child: ComponentModel>(_ route: ComponentRoute<Child>, scope: Scope<Child>, environment: Child.Environment) -> RouteConnection {
@@ -39,18 +36,15 @@ extension ComponentModel {
     // MARK: same environment
 
     public func connect<Child>(_ route: ComponentRoute<Child>, output toInput: @escaping (Child.Output) -> Input) -> RouteConnection where Environment == Child.Environment {
-        route.setStore(store.scope(state: .value(route.state), route: route.route, output: .input(toInput)))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), route: route.route, output: .input(toInput)), to: route)
     }
 
     public func connect<Child>(_ route: ComponentRoute<Child>, output toOutput: @escaping (Child.Output) -> Output) -> RouteConnection where Environment == Child.Environment {
-        route.setStore(store.scope(state: .value(route.state), route: route.route, output: .output(toOutput)))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), route: route.route, output: .output(toOutput)), to: route)
     }
 
     public func connect<Child>(_ route: ComponentRoute<Child>) -> RouteConnection where Child.Output == Never, Environment == Child.Environment {
-        route.setStore(store.scope(state: .value(route.state), route: route.route))
-        return RouteConnection()
+        attach(store.scope(state: .value(route.state), route: route.route), to: route)
     }
 
     public func connect<Child: ComponentModel>(_ route: ComponentRoute<Child>, scope: Scope<Child>) -> RouteConnection where Environment == Child.Environment {
@@ -60,6 +54,16 @@ extension ComponentModel {
     }
 }
 
+extension ComponentModel {
+
+    /// For routes that own their child's state. The store keeps track of the child so it can
+    /// detach it when the route is dismissed or replaced.
+    private func attach<Child>(_ childStore: ComponentStore<Child>, to route: ComponentRoute<Child>) -> RouteConnection {
+        route.setStore(childStore)
+        store.setRouteChild(childStore)
+        return RouteConnection()
+    }
+}
 
 public struct RouteConnection {
 

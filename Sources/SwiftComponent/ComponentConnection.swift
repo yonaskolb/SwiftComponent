@@ -71,7 +71,8 @@ public struct ModelConnection<From: ComponentModel, To: ComponentModel> {
             stateID: state.id,
             customID: id
         )
-        if let existingStore = from.children[connectionID]?.value as? ComponentStore<To> {
+        // A test branch puts back the children it started with, dismissed ones included.
+        if let existingStore = from.children[connectionID]?.value as? ComponentStore<To>, !existingStore.isDetached {
             return existingStore
         }
         var childStore = from.scope(

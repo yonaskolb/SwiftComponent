@@ -152,7 +152,7 @@ extension TestStep {
             }
 
             let state = context.model.state
-            let route = context.model.route
+            let route = context.model.store.presentedRoute
             let children = context.model.store.children
             let dependencyValues = context.model.dependencies.dependencyValues
             let cancelledTasks = context.model.store.cancelledTasks
@@ -166,7 +166,7 @@ extension TestStep {
             // reset state
             context.model.state = state
             context.state = state
-            context.model.route = route
+            context.model.store.restore(route)
             context.model.dependencies.setValues(dependencyValues)
             context.model.store.children = children
             context.model.store.cancelledTasks = cancelledTasks

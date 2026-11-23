@@ -24,6 +24,8 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     }
     var children: [ConnectionID: WeakRef] = [:]
     private var presentedChildren: [UUID: PresentedChild] = [:]
+    /// The child that `route` presents, when the route owns that child's state.
+    private weak var routeChild: (any PresentedStore)?
     /// Set on a presented child: whether its parent still holds its state.
     fileprivate var isPresentInParent: (() -> Bool)?
     fileprivate var hasBeenPresented = false
@@ -135,6 +137,45 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
         detach(keeping: stateStorage.state)
     }
 
+    func setRouteChild<Child: ComponentModel>(_ store: ComponentStore<Child>) {
+        routeChild = store
+    }
+
+    /// A route child owns its state, so its late writes can't reach this store's state. Detaching
+    /// it still keeps it out of graph lookups and stops it releasing the next route child's path.
+    private func detachRouteChild() {
+        routeChild?.detach()
+        routeChild = nil
+    }
+
+    /// A route and the child it presents, for a test branch to put back.
+    struct PresentedRoute {
+        let route: Model.Route?
+        fileprivate let child: (any PresentedStore)?
+    }
+
+    var presentedRoute: PresentedRoute {
+        PresentedRoute(route: route, child: routeChild)
+    }
+
+    func restore(_ presentedRoute: PresentedRoute) {
+        if routeChild !== presentedRoute.child {
+            detachRouteChild()
+        }
+        // The branch may have dismissed it. It owns its state, so detaching it lost nothing.
+        presentedRoute.child?.reattach()
+        routeChild = presentedRoute.child
+        route = presentedRoute.route
+    }
+
+    fileprivate func reattach() {
+        guard isDetached else { return }
+        isDetached = false
+        if let route {
+            graph.addRoute(store: self, route: route)
+        }
+    }
+
     private func detach(keeping state: Model.State) {
         stateStorage = .root(state)
         isPresentInParent = nil
@@ -147,6 +188,9 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     let id = UUID()
     var route: Model.Route? {
         didSet {
+            if route == nil {
+                detachRouteChild()
+            }
             routeChanged.send(route)
             guard !isDetached else { return }
             if let route = route {
@@ -576,6 +620,8 @@ extension ComponentStore {
     
     @MainActor
     func present(_ route: Model.Route, source: Source) {
+        // Before the new child is made, so it doesn't pick up the old one's route.
+        detachRouteChild()
         _ = model.connect(route: route)
         self.route = route
         startEvent()
@@ -641,6 +687,8 @@ public enum ScopedState<Parent, Child> {
 fileprivate protocol PresentedStore: AnyObject {
     var hasBeenPresented: Bool { get set }
     func detach()
+    /// Only for a route child, which keeps its own state while detached.
+    func reattach()
 }
 
 extension ComponentStore: PresentedStore {}
@@ -685,10 +733,13 @@ extension ComponentStore {
         var hasher = Hasher()
         hasher.combine(statePath)
         hasher.combine(casePath)
+        // Runs twice per presented child on every write to this store, so the case path is
+        // resolved once here. `.is(casePath)` is slower: it extracts through a type-erased path.
+        let resolvedCase = AnyCasePath(casePath)
         return .optionalCase(
             optionalCaseBinding(state: statePath, case: casePath, value: value),
             id: hasher.finalize(),
-            isPresent: { $0[keyPath: statePath]?[case: casePath] != nil }
+            isPresent: { $0[keyPath: statePath].flatMap(resolvedCase.extract(from:)) != nil }
         )
     }
     
