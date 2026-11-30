@@ -1,7 +1,7 @@
 #if os(iOS)
 import Foundation
 import SwiftUI
-import AccessibilitySnapshotCore
+import AccessibilitySnapshotParser
 import UIKit
 
 extension View {

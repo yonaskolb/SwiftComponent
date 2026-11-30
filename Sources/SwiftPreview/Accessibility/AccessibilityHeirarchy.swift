@@ -2,7 +2,7 @@
 import Foundation
 import SwiftUI
 import UIKit
-import AccessibilitySnapshotCore
+import AccessibilitySnapshotParser
 
 public typealias AccessibilityHierarchy = [AccessibilityMarker]
 
