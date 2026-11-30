@@ -110,6 +110,52 @@ final class TestRunnerTests: XCTestCase {
         let result = await ParentComponent.runTest(test, model: model, assertions: [], delay: 0.4)
         XCTAssertEqual(result.steps.flatMap(\.allErrors), [])
     }
+
+    func testNonAwaitedAppearIsNotWaitedOn() async {
+        let test = Test<ListeningComponent>("Non-awaited appear") {
+            Step.appear(await: false)
+            Step.action(.tap)
+                .expectState(\.tapped, true)
+            Step.disappear()
+        }
+
+        let result = await ListeningComponent.run(test)
+        XCTAssertEqual(result.steps.flatMap(\.allErrors), [])
+    }
+}
+
+/// Its appear() keeps running until it's cancelled, like a screen that listens to a stream.
+@ComponentModel
+private struct ListeningModel {
+
+    struct State: Equatable {
+        var tapped = false
+    }
+
+    enum Action {
+        case tap
+    }
+
+    func appear() async {
+        while !_Concurrency.Task.isCancelled {
+            try? await _Concurrency.Task.sleep(nanoseconds: 10_000_000)
+        }
+    }
+
+    func handle(action: Action) async {
+        state.tapped = true
+    }
+}
+
+private struct ListeningComponent: Component {
+    typealias Model = ListeningModel
+
+    static func view(model: ViewModel<ListeningModel>) -> some View {
+        EmptyView()
+    }
+
+    static var preview = Snapshot(state: .init())
+    static var tests: Tests {}
 }
 
 @ComponentModel

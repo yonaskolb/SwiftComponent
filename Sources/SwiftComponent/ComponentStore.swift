@@ -42,8 +42,10 @@ class ComponentStore<Model: ComponentModel>: PendingTaskTracking {
     private(set) var tasksByID: [String: CancellableTask] = [:]
     var cancelledTasks: Set<String> = []
     private var tasks: [UUID: CancellableTask] = [:]
-    var hasPendingTasks: Bool { !tasks.isEmpty }
+    /// Leaves out a non-awaited appear, which `Step.appear(await: false)` lets outlive its step.
+    var hasPendingTasks: Bool { tasks.keys.contains { $0 != appearanceTaskID } }
     private var appearanceTask: CancellableTask?
+    private var appearanceTaskID: UUID?
     let stateChanged = PassthroughSubject<Model.State, Never>()
     let routeChanged = PassthroughSubject<Model.Route?, Never>()
     let environmentChanged = PassthroughSubject<Model.Environment, Never>()
@@ -398,7 +400,9 @@ extension ComponentStore {
     
     @MainActor
     func appear(first: Bool, file: StaticString = #filePath, line: UInt = #line) {
-        appearanceTask = addTask { @MainActor in
+        let taskID = UUID()
+        appearanceTaskID = taskID
+        appearanceTask = addTask(id: taskID) { @MainActor in
             await self.appear(first: first, file: file, line: line)
         }
     }
@@ -585,8 +589,7 @@ extension ComponentStore {
     }
     
     @discardableResult
-    func addTask(_ handle: @escaping () async -> Void) -> CancellableTask {
-        let taskID = UUID()
+    func addTask(id taskID: UUID = UUID(), _ handle: @escaping () async -> Void) -> CancellableTask {
         let task = Task { @MainActor in
             await handle()
             tasks[taskID] = nil
@@ -597,7 +600,8 @@ extension ComponentStore {
 
     /// Returns the components whose unnamed tasks were still running when `timeout` passed.
     /// A cancelled run returns nothing, since it isn't a pending-task failure.
-    /// Named tasks in `tasksByID` are long-lived by design and aren't waited on.
+    /// Named tasks in `tasksByID` are long-lived by design and aren't waited on, and neither is
+    /// a non-awaited appear.
     func waitForPendingTasks(timeout: TimeInterval) async -> [String] {
         let deadline = Date().addingTimeInterval(timeout)
         var yields = 0
